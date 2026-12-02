@@ -1,4 +1,4 @@
-// Shopmonkey + Email Notification Backend
+// Shopmonkey + Email Notification Backend (with timeouts)
 const express = require('express');
 const cors = require('cors');
 const nodemailer = require('nodemailer');
@@ -21,7 +21,10 @@ let transporter = null;
 if (SMTP_USER && SMTP_PASS) {
   transporter = nodemailer.createTransport({
     service: 'gmail',
-    auth: { user: SMTP_USER, pass: SMTP_PASS }
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 10000
   });
 }
 
@@ -31,12 +34,12 @@ app.get('/', (req, res) => {
 
 app.post('/api/booking', async (req, res) => {
   const { service, name, phone, vehicle, notes, date, time, type } = req.body;
+  console.log('Received booking:', { service, name, phone, date, time });
 
   if (!service || !name || !phone || !date || !time) {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
-  // Safer date parsing
   let start;
   try {
     start = new Date(`${date} ${time}`);
@@ -55,14 +58,19 @@ app.post('/api/booking', async (req, res) => {
   };
 
   try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
     const smRes = await fetch('https://api.shopmonkey.cloud/v3/appointment', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${SHOPMONKEY_API_KEY}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(appointment)
+      body: JSON.stringify(appointment),
+      signal: controller.signal
     });
+    clearTimeout(timeout);
 
     const smData = await smRes.json();
     if (!smRes.ok) {
@@ -70,23 +78,22 @@ app.post('/api/booking', async (req, res) => {
       return res.status(500).json({ error: 'Failed to create appointment', details: smData });
     }
 
-    // Email (optional, don't fail the request if email fails)
+    // Email in background (don't wait)
     if (transporter && NOTIFY_EMAIL) {
-      try {
-        await transporter.sendMail({
-          from: SMTP_USER,
-          to: NOTIFY_EMAIL,
-          subject: `New Appointment: ${service} - ${name}`,
-          text: `New online appointment:\n\nService: ${service}\nName: ${name}\nPhone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nDate: ${date}\nTime: ${time}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}\n\nShopmonkey ID: ${smData.data?.id || 'created'}`
-        });
-      } catch (emailErr) {
-        console.error('Email failed (non-critical):', emailErr.message);
-      }
+      transporter.sendMail({
+        from: SMTP_USER,
+        to: NOTIFY_EMAIL,
+        subject: `New Appointment: ${service} - ${name}`,
+        text: `New online appointment:\n\nService: ${service}\nName: ${name}\nPhone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nDate: ${date}\nTime: ${time}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}\n\nShopmonkey ID: ${smData.data?.id || 'created'}`
+      }).catch(err => console.error('Email failed:', err.message));
     }
 
     res.json({ success: true, appointmentId: smData.data?.id });
   } catch (err) {
-    console.error(err);
+    console.error('Error:', err.message);
+    if (err.name === 'AbortError') {
+      return res.status(504).json({ error: 'Shopmonkey request timed out' });
+    }
     res.status(500).json({ error: 'Server error', message: err.message });
   }
 });
