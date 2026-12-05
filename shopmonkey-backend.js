@@ -61,17 +61,42 @@ app.post('/api/booking', async (req, res) => {
   }
   const end = new Date(start.getTime() + 60 * 60 * 1000);
 
-  const appointment = {
-    name: `${service} - ${name}`,
-    startDate: start.toISOString(),
-    endDate: end.toISOString(),
-    note: `Phone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}`,
-    color: 'blue'
-  };
-
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), 25000);
+
+    // 1. Create customer
+    const [firstName, ...rest] = name.trim().split(' ');
+    const lastName = rest.join(' ') || '';
+
+    const customerRes = await fetch('https://api.shopmonkey.cloud/v3/customer', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${SHOPMONKEY_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        customerType: 'Customer',
+        firstName: firstName,
+        lastName: lastName,
+        note: `Phone: ${phone}\nVehicle: ${vehicle || 'N/A'}`
+      }),
+      signal: controller.signal
+    });
+
+    const customerData = await customerRes.json();
+    const customerId = customerData.data?.id;
+    console.log('Customer created:', customerId || 'failed');
+
+    // 2. Create appointment (link customer if created)
+    const appointment = {
+      name: `${service} - ${name}`,
+      startDate: start.toISOString(),
+      endDate: end.toISOString(),
+      note: `Phone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}`,
+      color: 'blue'
+    };
+    if (customerId) appointment.customerId = customerId;
 
     const smRes = await fetch('https://api.shopmonkey.cloud/v3/appointment', {
       method: 'POST',
@@ -96,12 +121,16 @@ app.post('/api/booking', async (req, res) => {
         from: 'S&R Booking <onboarding@resend.dev>',
         to: [NOTIFY_EMAIL],
         subject: `New Appointment: ${service} - ${name}`,
-        text: `New online appointment:\n\nService: ${service}\nName: ${name}\nPhone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nDate: ${date}\nTime: ${time}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}\n\nShopmonkey ID: ${smData.data?.id || 'created'}`
+        text: `New online appointment:\n\nService: ${service}\nName: ${name}\nPhone: ${phone}\nVehicle: ${vehicle || 'N/A'}\nDate: ${date}\nTime: ${time}\nType: ${type || 'Drop-off'}\nNotes: ${notes || 'None'}\n\nCustomer ID: ${customerId || 'N/A'}\nAppointment ID: ${smData.data?.id || 'created'}`
       }).then(() => console.log('Email sent'))
         .catch(err => console.error('Email failed:', err.message));
     }
 
-    res.json({ success: true, appointmentId: smData.data?.id });
+    res.json({ 
+      success: true, 
+      appointmentId: smData.data?.id,
+      customerId: customerId || null
+    });
   } catch (err) {
     console.error('Error:', err.message);
     if (err.name === 'AbortError') {
