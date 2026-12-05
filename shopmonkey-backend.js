@@ -22,6 +22,12 @@ app.get('/', (req, res) => {
   res.json({ status: 'ok', message: 'Booking server is running' });
 });
 
+// Helper: get Pacific Time offset in ms for a given UTC date
+function getPacificOffset(utcDate) {
+  const pacific = new Date(utcDate.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+  return utcDate.getTime() - pacific.getTime();
+}
+
 app.post('/api/booking', async (req, res) => {
   const { service, name, phone, vehicle, notes, date, time, type } = req.body;
   console.log('Received booking:', { service, name, phone, date, time });
@@ -30,9 +36,25 @@ app.post('/api/booking', async (req, res) => {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
+  // Parse time in Pacific timezone
   let start;
   try {
-    start = new Date(`${date} ${time}`);
+    // Convert "10:00 AM" style to 24h
+    const [timePart, period] = time.split(' ');
+    let [hours, minutes] = timePart.split(':').map(Number);
+    if (period === 'PM' && hours !== 12) hours += 12;
+    if (period === 'AM' && hours === 12) hours = 0;
+
+    // Create date string and interpret as Pacific Time
+    const dateStr = `${date}T${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:00`;
+    
+    // Use America/Los_Angeles offset (handles PST/PDT automatically via Intl)
+    const pacificDate = new Date(new Date(dateStr).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    // Better approach: calculate offset
+    const temp = new Date(dateStr + 'Z'); // treat as UTC first
+    const pacificOffset = getPacificOffset(temp);
+    start = new Date(temp.getTime() - pacificOffset);
+    
     if (isNaN(start.getTime())) throw new Error('Invalid date');
   } catch (e) {
     return res.status(400).json({ error: 'Invalid date or time' });
