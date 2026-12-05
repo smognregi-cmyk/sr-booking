@@ -36,28 +36,28 @@ app.post('/api/booking', async (req, res) => {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
-  // Parse time in Pacific timezone
+  // Parse time as Pacific Time (America/Los_Angeles)
   let start;
   try {
-    // Convert "10:00 AM" style to 24h
     const [timePart, period] = time.split(' ');
     let [hours, minutes] = timePart.split(':').map(Number);
     if (period === 'PM' && hours !== 12) hours += 12;
     if (period === 'AM' && hours === 12) hours = 0;
 
-    // Create date string and interpret as Pacific Time
-    const dateStr = `${date}T${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:00`;
+    const hh = String(hours).padStart(2, '0');
+    const mm = String(minutes).padStart(2, '0');
     
-    // Use America/Los_Angeles offset (handles PST/PDT automatically via Intl)
-    const pacificDate = new Date(new Date(dateStr).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
-    // Better approach: calculate offset
-    const temp = new Date(dateStr + 'Z'); // treat as UTC first
-    const pacificOffset = getPacificOffset(temp);
-    start = new Date(temp.getTime() - pacificOffset);
+    // Determine PST (-08:00) or PDT (-07:00)
+    // Simple check: March-November is roughly PDT, else PST
+    const month = parseInt(date.split('-')[1], 10);
+    const offset = (month >= 3 && month <= 10) ? '-07:00' : '-08:00';
+    
+    // Create date with explicit Pacific offset
+    start = new Date(`${date}T${hh}:${mm}:00${offset}`);
     
     if (isNaN(start.getTime())) throw new Error('Invalid date');
   } catch (e) {
-    return res.status(400).json({ error: 'Invalid date or time' });
+    return res.status(400).json({ error: 'Invalid date or time: ' + e.message });
   }
   const end = new Date(start.getTime() + 60 * 60 * 1000);
 
